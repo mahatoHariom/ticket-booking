@@ -6,3 +6,6 @@ dist/
 *.tsbuildinfo
 .DS_Store
 npm-debug.log*
+
+# Keep private local configuration and use the checked-in sanitized templates instead.
+**/.env.example

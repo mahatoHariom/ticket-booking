@@ -6,11 +6,11 @@ Prices are fixed in USD: VIP $100, Front Row $50, General Admission $10. There i
 
 ## Run
 
-Requires Node.js 20+ and Postgres. `backend/.env` and `frontend/.env` are already set for this project. For a fresh checkout, copy the examples and point `DATABASE_URL` and `DIRECT_URL` at your database. Prisma uses `DIRECT_URL` for migrations. If `DATABASE_URL` goes through a pooler, add `pgbouncer=true` so booking transactions still work.
+Requires Node.js 20+ and Postgres. For local development, copy the sanitized templates below and replace the database placeholders in `backend/.env` with your PostgreSQL connection details. Prisma uses `DIRECT_URL` for migrations. If `DATABASE_URL` goes through a pooler, add `pgbouncer=true` so booking transactions still work.
 
 ```bash
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
+cp backend/.env.template backend/.env
+cp frontend/.env.template frontend/.env
 ```
 
 Backend:
