@@ -1,19 +1,21 @@
-# StagePass — concert ticket booking
+# StagePass — Ticket Booking
 
-A small concert checkout: a React + TypeScript UI and a Node.js + TypeScript API. Guests browse VIP, Front Row, and General Admission seats, hold one or more tiers, and complete a simulated payment. Two buyers cannot be given the same seat.
+StagePass is a small concert ticket booking app. The frontend is React and TypeScript; the API is Node.js, Express, and TypeScript, backed by PostgreSQL through Prisma.
 
-Prices are fixed in USD: VIP $100, Front Row $50, General Admission $10. There is no account system. Payment is simulated (success or failure) and never calls a real provider.
+Guests can browse VIP, Front Row, and General Admission tickets, hold seats for five minutes, and simulate a successful or failed payment. There is no user account system or real payment provider.
 
-## Run
+Prices are fixed in USD: VIP $100, Front Row $50, and General Admission $10.
 
-Requires Node.js 20+ and Postgres. For local development, copy the sanitized templates below and replace the database placeholders in `backend/.env` with your PostgreSQL connection details. Prisma uses `DIRECT_URL` for migrations. If `DATABASE_URL` goes through a pooler, add `pgbouncer=true` so booking transactions still work.
+## Run locally
+
+You need Node.js 20+ and PostgreSQL. Copy the environment templates and replace the database placeholders in `backend/.env` with your connection details. `DIRECT_URL` is used for Prisma migrations; if `DATABASE_URL` uses a pooler, include `pgbouncer=true`.
 
 ```bash
 cp backend/.env.template backend/.env
 cp frontend/.env.template frontend/.env
 ```
 
-Backend:
+Start the API:
 
 ```bash
 cd backend
@@ -24,7 +26,7 @@ npm run seed
 npm run dev
 ```
 
-Frontend, in a second terminal:
+In another terminal, start the frontend:
 
 ```bash
 cd frontend
@@ -32,76 +34,52 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The API defaults to http://localhost:4000 (`GET /health`, catalog and booking under `/api`). If you change `PORT` in `backend/.env`, set `NEXT_PUBLIC_API_URL` in `frontend/.env` to the same host and restart the frontend.
+Open <http://localhost:3000>. The API defaults to <http://localhost:4000>. If you change `PORT`, update `NEXT_PUBLIC_API_URL` in `frontend/.env` too.
 
-Reset inventory any time with `npm run seed` from `backend` (20 VIP, 50 Front Row, 200 GA).
+The seed command resets inventory to 20 VIP, 50 Front Row, and 200 General Admission tickets. Run it only when you want to reset the database.
 
-### Concurrency check
+## API
 
-With the API running and a freshly seeded database:
+| Action                                            | Endpoint                                                                                       |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| List ticket tiers, counts, and available seat IDs | `GET /api/tickets`                                                                             |
+| Hold tickets for five minutes                     | `POST /api/reservations` with an `Idempotency-Key` header                                      |
+| Simulate payment                                  | `POST /api/reservations/:id/pay` with `{ "outcome": "success" }` or `{ "outcome": "failure" }` |
+
+An order can include one to three tiers, with one to ten tickets per tier. A reservation is all-or-nothing. Repeating an idempotency key with the same order returns the original reservation; reusing it with a different order returns `422`. A successful payment confirms the tickets. A failed or expired hold releases them. Repeating a payment request does not change a completed reservation.
+
+## Booking consistency
+
+Each ticket is stored as a row with `AVAILABLE`, `HELD`, or `SOLD` status. A reservation uses a Prisma transaction at PostgreSQL's serializable isolation level. For each tier, the API reads candidate ticket IDs, then conditionally updates only tickets that are still available or have an expired hold. If another transaction changed those rows, the booking is retried or rejected. If any tier cannot be fully claimed, the transaction rolls back the whole order.
+
+Tiers are processed in a stable order to keep concurrent updates predictable. The idempotency key has a unique database constraint, and the request hash prevents the same key from being reused for a different order.
+
+The API host clock is used to calculate and compare hold expiry, so production instances need synchronized clocks (for example, NTP). A successful payment updates the reservation and its tickets in one transaction; if any ticket's hold has expired, the confirmation is rolled back.
+
+## Design notes
+
+This repository is a single-region implementation, not a highly available deployment. The assignment's four-nines availability target would require a multi-AZ PostgreSQL primary with failover, backups, monitoring, and tested recovery. Writes should still go through one primary so two regions cannot sell the same ticket independently.
+
+At the stated scale of about one million daily users and 50,000 concurrent users, most traffic is expected to be catalog reads. The API has a one-second in-process catalog cache; production would likely use a shared cache or CDN for catalog data and a connection pooler in front of PostgreSQL. Checkout writes remain on the primary. Serializable transactions may need retries under heavy contention, so a queue could be added for a high-demand on-sale.
+
+The booking p95 target is under 500 ms, but this project does not include load testing or claim that target is met. Transactions are short and do not call an external payment service. Production performance would need to be measured under realistic load.
+
+## Checks
+
+With the API running and a freshly seeded database, run the concurrency and booking integration check:
 
 ```bash
 cd backend
 npm run test:race
 ```
 
-The script fires more VIP buyers than there are VIP seats, checks that a mixed order rolls back when one tier is short, checks idempotent retries, and checks that a failed payment returns seats.
+The script tests competing buyers for the remaining VIP tickets, all-or-nothing multi-tier orders, idempotency, and payment outcomes. It resets no data itself, but it should be run against a test database because it books tickets.
 
-## What the app does
+## Project layout
 
-| Action                                               | API                                                                           |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------- |
-| List tiers, remaining counts, and available seat ids | `GET /api/tickets`                                                            |
-| Hold seats for 5 minutes                             | `POST /api/reservations` with header `Idempotency-Key`                        |
-| Simulate payment                                     | `POST /api/reservations/:id/pay` with `{ "outcome": "success" \| "failure" }` |
-
-An order is one to three tiers, 1–10 seats each, all or nothing. The same `Idempotency-Key` returns the original hold. The same key with a different order is rejected (422). Confirming a hold marks those seats sold. A failed or expired hold puts them back. Paying again after a decision does not change it.
-
-The UI shows every available seat id, quantities per tier, a 5-minute hold timer, and prices in USD. The show time is stored in UTC and formatted in the visitor's local timezone.
-
-## How double-booking is prevented
-
-Each seat is its own `Ticket` row (`AVAILABLE`, `HELD`, or `SOLD`). A booking runs in a Prisma interactive transaction at PostgreSQL's serializable isolation level. For each tier, it reads a bounded set of eligible seat ids and uses a conditional Prisma `updateMany` to claim only rows that are still `AVAILABLE` or have an expired hold. Competing transactions cannot both commit a claim for the same row: PostgreSQL either observes the conditional update conflict or aborts a transaction with a serialization error. Serialization failures are retried a small, bounded number of times.
-
-If fewer rows are claimed than requested, the service throws and the transaction rolls back, including seats already claimed for another tier in that order. Tiers are processed in a stable alphabetical order (`FRONT_ROW`, `GA`, `VIP`) to keep lock acquisition predictable.
-
-Hold expiry is computed by the API when creating the reservation, and the same clock value is used in the ticket and reservation predicates. API hosts therefore need synchronized system clocks (for example, via NTP). A held seat whose `heldUntil` has passed is treated as free and can be claimed again. Confirming a sale only updates rows whose hold is still in the future. If that count does not match the reservation, the confirmation is rolled back.
-
-The `Idempotency-Key` column is unique. Two identical retries cannot insert two holds. The loser of that race waits until the winner's row is visible and returns it. The stored request hash rejects a reused key that does not match the original order.
-
-The concurrency comments and Prisma conditional updates live in `backend/src/modules/booking/ticket.repository.ts`; transaction isolation and bounded retries are in `backend/src/modules/booking/booking.service.ts`.
-
-## Decisions and trade-offs
-
-**One row per seat, not a remaining-count column.** The assignment asks the UI to show the available tickets, and a row per seat makes "this exact seat was given to one buyer" a database constraint. A counter would be a smaller write at very large inventory, but then the system still has to allocate distinct seats safely. Inventory here is hundreds of seats, so the extra rows are cheap.
-
-**Hold, then pay.** The seat lock is not held for the whole time the guest is thinking. The transaction only lasts for the claim. The 5-minute hold is data (`heldUntil`), so a crashed API process does not leak locks. The cost is that a buyer who walks away blocks those seats until the timer, and a payment that lands after expiry is rejected.
-
-**Serializable claims over raw locking SQL.** Prisma's ORM API does not expose `SKIP LOCKED`. Conditional updates at serializable isolation provide a clear ORM-only correctness boundary, at the cost of retrying transactions under heavy contention. Retries are bounded; if contention remains high, the client receives a conflict and can retry with a new idempotency key.
-
-**Idempotency keys from the browser.** A refresh or a timeout during checkout must not book a second set of seats. The key is remembered for retries of the same cart and dropped when the cart changes. This is not authentication. Anyone with the key can replay that hold. That is fine for this exercise and would sit behind a real session in production.
-
-**Catalog cached for 1 second in the API process.** Seat claims are always read from Postgres. The list endpoint can be up to a second stale, and the cache is cleared in the process that just wrote. The UI also refetches every 5 seconds and disables checkout when the selected quantity is above the latest count. The server is still the authority: the UI check is only there to fail fast.
-
-**Money in integer cents.** Prices never go through floating-point arithmetic. The UI formats cents as USD.
-
-**No auth and no real payments.** Both are out of scope. Users are anonymous guests. Success and failure are buttons that hit the same payment endpoint.
-
-## Availability, scale, and latency
-
-These are the design targets from the brief. This repo runs as a single API process and a single Postgres database. It does not deploy multi-region infrastructure.
-
-**99.99% availability.** The API process holds no booking state, so it can be restarted and scaled behind a load balancer with a health check (`GET /health` checks the database through Prisma). Postgres would be multi-AZ with a standby and automatic failover. Seat claims stay on one primary: two regions both selling the same seat would recreate the double-booking problem. Catalog reads can be served from a short-TTL cache close to users. A regional failover promotes the standby and points the API at it. Idempotency keys make client retries safe during that failover. Backups with point-in-time recovery cover data loss, which is separate from the uptime target. Four nines allows about 52 minutes of downtime a year, which this primary-plus-standby setup is aimed at. Active-active writes are intentionally not part of the design.
-
-**About 1,000,000 daily active users and 50,000 concurrent users.** Almost all of that traffic is people refreshing the catalog. Cache tier counts (and, if the UI still needs them, seat ids) in Redis or at the CDN with a one-second TTL, and keep Postgres for the claim path. Fifty thousand people browsing is not fifty thousand open transactions. Checkout writes still converge on the primary, and serializable isolation can generate retries during a hot on-sale. A connection pooler sits in front of Postgres so 50,000 HTTP connections do not become 50,000 database sessions. If a drop is hotter than the primary can handle, put a queue in front of that tier and give the UI a "you're in line" state. That queue is not built here; the schema does not have to change to add it.
-
-**Booking p95 under 500ms.** The write path is one transaction: insert the reservation, then read candidates and perform one conditional update per tier (at most three). No payment network call is on that path. Expiry is included in the same database predicates, not handled by a background sweep that the request waits for. The idempotent retry is a single unique lookup. Long transactions and repeated serialization retries can exceed the latency target, so production would need load testing and possibly a queue during high-contention on-sales. The hold is committed first; simulated payment is a second short transaction. At this inventory size the candidate query uses the `(tier, status)` index. A partial index on free seats would be the next step if the table grew into the millions.
-
-## Layout
-
-```
-backend/src/modules/booking   HTTP, validation, Prisma repositories, hold/pay transactions
-backend/prisma                schema, migration, seed
-backend/test/race.ts          concurrent booking check
-frontend/features/booking     catalog, cart, hold timer, simulated checkout
+```text
+backend/src/modules/booking/  booking service, validation, HTTP handlers, Prisma repositories
+backend/prisma/               schema, migration, and seed data
+backend/test/race.ts          booking concurrency integration check
+frontend/features/booking/    catalog, cart, hold timer, and checkout UI
 ```
