@@ -1,0 +1,14 @@
+{
+  "name": "backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/server.ts",
+    "db:deploy": "prisma migrate deploy",
+    "seed": "tsx --env-file=.env prisma/seed.ts",
+    "test:race": "tsx --env-file=.env test/race.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": { "@prisma/client": "^6", "cors": "^2", "express": "^5", "zod": "^3" },
+  "devDependencies": { "@types/cors": "^2", "@types/express": "^5", "@types/node": "^22", "prisma": "^6", "tsx": "^4", "typescript": "^5" }
+}

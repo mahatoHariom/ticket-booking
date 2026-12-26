@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Tier {
+  VIP
+  FRONT_ROW
+  GA
+}
+
+enum TicketStatus {
+  AVAILABLE
+  HELD
+  SOLD
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  EXPIRED
+}
+
+model Ticket {
+  id            Int          @id @default(autoincrement())
+  tier          Tier
+  status        TicketStatus @default(AVAILABLE)
+  heldUntil     DateTime?    @db.Timestamptz(3)
+  reservationId String?
+  reservation   Reservation? @relation(fields: [reservationId], references: [id])
+
+  @@index([tier, status])
+  @@index([reservationId])
+}
+
+model Reservation {
+  id             String            @id @default(uuid())
+  idempotencyKey String            @unique
+  requestHash    String
+  status         ReservationStatus @default(PENDING)
+  quantity       Int
+  totalCents     Int
+  expiresAt      DateTime          @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @db.Timestamptz(3)
+  tickets        Ticket[]
+}
