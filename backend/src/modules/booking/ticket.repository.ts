@@ -1,5 +1,10 @@
 import type { Db, TierName } from "./booking.types";
 
+type TicketClaim =
+  | { status: "unavailable" }
+  | { status: "retry" }
+  | { status: "held"; ticketIds: number[] };
+
 export async function listTickets(db: Db, now: Date) {
   const tickets = await db.ticket.findMany({
     orderBy: { id: "asc" },
@@ -27,7 +32,7 @@ export async function holdTickets(
   reservationId: string,
   until: Date,
   now: Date,
-) {
+): Promise<TicketClaim> {
   const candidates = await db.ticket.findMany({
     where: {
       tier,
@@ -41,7 +46,7 @@ export async function holdTickets(
     select: { id: true },
   });
 
-  if (candidates.length < quantity) return [];
+  if (candidates.length < quantity) return { status: "unavailable" } as const;
 
   const ids = candidates.map(({ id }) => id);
   const claimed = await db.ticket.updateMany({
@@ -56,7 +61,9 @@ export async function holdTickets(
     data: { status: "HELD", reservationId, heldUntil: until },
   });
 
-  return claimed.count === quantity ? ids : null;
+  return claimed.count === quantity
+    ? ({ status: "held", ticketIds: ids } as const)
+    : ({ status: "retry" } as const);
 }
 
 /** Mark seats sold only while their hold is still in the future. */

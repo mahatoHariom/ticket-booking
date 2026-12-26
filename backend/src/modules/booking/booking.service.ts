@@ -148,7 +148,7 @@ function createHold(key: string, requestHash: string, ordered: Item[]) {
 
     const ticketIds: number[] = [];
     for (const { tier, quantity } of ordered) {
-      const heldIds = await holdTickets(
+      const claim = await holdTickets(
         tx,
         tier,
         quantity,
@@ -156,11 +156,13 @@ function createHold(key: string, requestHash: string, ordered: Item[]) {
         reservation.expiresAt,
         now,
       );
-      if (heldIds === null) throw new RetryableClaimError();
-      // One short tier rolls the whole order back, including seats already claimed.
-      if (heldIds.length < quantity)
+
+      if (claim.status === "retry") throw new RetryableClaimError();
+      if (claim.status === "unavailable") {
+        // One short tier rolls the whole order back, including earlier claims.
         throw new AppError(409, `Not enough ${TIER_LABELS[tier]} tickets left`);
-      ticketIds.push(...heldIds);
+      }
+      ticketIds.push(...claim.ticketIds);
     }
     ticketIds.sort((a, b) => a - b);
     return { ...reservation, ticketIds };
